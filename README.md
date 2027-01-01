@@ -42,3 +42,18 @@ Anything that implements `peers.Discoverer` can supply the peers. Use `peers.Uni
 | `peers.Static` | a fixed list | |
 
 Members must be able to reach each other directly on the discovered addresses. A load balancer is only used to find them.
+
+## Example servers
+
+`examples/cmd` has one small HTTP server per discovery method: `static`, `dns`, `ec2_asg`, `kubernetes` and
+`load_balancer`. Each rate limits its `/healthz` endpoint per client address, across all peers. To try it locally:
+
+```sh
+export PEER_SECRET=example
+go run ./examples/cmd/static -port 8081 -peers localhost:8081,localhost:8082 &
+go run ./examples/cmd/static -port 8082 -peers localhost:8081,localhost:8082 &
+curl localhost:8081/healthz localhost:8082/healthz
+```
+
+The endpoint is limited for demonstration. Real health checks should normally be exempt, as a server that answers them
+with 429 may be taken out of service.
