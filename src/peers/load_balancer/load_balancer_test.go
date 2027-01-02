@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/npxcomplete/handwound"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -17,7 +18,6 @@ import (
 type balancer struct {
 	mut     sync.Mutex
 	rng     *rand.Rand
-	now     time.Time
 	members []*Discovery
 }
 
@@ -33,21 +33,16 @@ func (b *balancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	member.Handler().ServeHTTP(w, r)
 }
 
-func (b *balancer) clock() time.Time {
-	b.mut.Lock()
-	defer b.mut.Unlock()
-	return b.now
-}
-
 func Test_MembersFindEachOther(t *testing.T) {
 	const size = 20
-	b := &balancer{rng: rand.New(rand.NewSource(1)), now: time.Unix(1e9, 0)}
+	clock := handwound.NewFixedClock(time.Unix(1e9, 0))
+	b := &balancer{rng: rand.New(rand.NewSource(1))}
 	server := httptest.NewServer(b)
 	defer server.Close()
 	var all []*Discovery
 	for i := 0; i < size; i++ {
 		d, err := New(Options{
-			URL: server.URL, Advertise: fmt.Sprintf("10.0.0.%d:80", i), Secret: "s", Clock: b.clock,
+			URL: server.URL, Advertise: fmt.Sprintf("10.0.0.%d:80", i), Secret: "s", Clock: clock.Now,
 		})
 		assert.Nil(t, err)
 		all = append(all, d)
@@ -76,9 +71,7 @@ func Test_MembersFindEachOther(t *testing.T) {
 	// Members that leave are forgotten, the others are not.
 	b.members = all[:size/2]
 	for i := 0; i < 15; i++ {
-		b.mut.Lock()
-		b.now = b.now.Add(30 * time.Second)
-		b.mut.Unlock()
+		clock.Advance(30 * time.Second)
 		round(b.members)
 	}
 	for _, peers := range round(b.members) {

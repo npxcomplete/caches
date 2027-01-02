@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/npxcomplete/handwound"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -47,7 +48,7 @@ func Test_ExhaustingTwoHostsBeforeSyncLeavesNegativeBurst(t *testing.T) {
 	const burst = 100
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	now := time.Unix(1e9, 0) // frozen, so that nothing is refilled
+	clock := handwound.NewFixedClock(time.Unix(1e9, 0)) // never advanced, so nothing is refilled
 
 	addresses := []string{"host-1", "host-2"}
 	transport := channelTransport{}
@@ -60,7 +61,7 @@ func Test_ExhaustingTwoHostsBeforeSyncLeavesNegativeBurst(t *testing.T) {
 		discovery := make(channelDiscovery, 1)
 		host, err := New(Config{
 			Rate: 1, Burst: burst, Discovery: discovery, Transport: transport,
-			Clock: func() time.Time { return now },
+			Clock: clock.Now,
 		})
 		if err != nil {
 			t.Fatal(err)

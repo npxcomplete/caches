@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/npxcomplete/caches/src/peers"
+	"github.com/npxcomplete/handwound"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -18,17 +19,17 @@ import (
 type cluster struct {
 	t      *testing.T
 	config Config
+	clock  *handwound.FixedClock
 
 	mut   sync.Mutex
-	now   time.Time
 	nodes map[string]*Limiter
 	down  map[string]bool
 	sent  int // buckets
 }
 
 func newCluster(t *testing.T, rate, burst float64, names ...string) *cluster {
-	c := &cluster{t: t, now: time.Unix(1e9, 0), nodes: map[string]*Limiter{}, down: map[string]bool{}}
-	c.config = Config{Rate: rate, Burst: burst, Discovery: c, Transport: c, Clock: c.clock}
+	c := &cluster{t: t, clock: handwound.NewFixedClock(time.Unix(1e9, 0)), nodes: map[string]*Limiter{}, down: map[string]bool{}}
+	c.config = Config{Rate: rate, Burst: burst, Discovery: c, Transport: c, Clock: c.clock.Now}
 	for _, name := range names {
 		c.start(name)
 	}
@@ -42,18 +43,6 @@ func (c *cluster) start(name string) *Limiter {
 	c.nodes[name] = l
 	c.mut.Unlock()
 	return l
-}
-
-func (c *cluster) clock() time.Time {
-	c.mut.Lock()
-	defer c.mut.Unlock()
-	return c.now
-}
-
-func (c *cluster) advance(d time.Duration) {
-	c.mut.Lock()
-	defer c.mut.Unlock()
-	c.now = c.now.Add(d)
 }
 
 func (c *cluster) Peers(context.Context) ([]string, error) {
@@ -101,9 +90,9 @@ func Test_TakeAndRefill(t *testing.T) {
 	assert.Equal(t, 30.0, denied.Balance, "a denied request must not consume")
 	assert.InDelta(t, 1.0, denied.RetryAfter.Seconds(), 1e-6)
 
-	c.advance(denied.RetryAfter)
+	c.clock.Advance(denied.RetryAfter)
 	assert.True(t, a.Take("k", 40).Allowed, "RetryAfter must be sufficient")
-	c.advance(time.Hour)
+	c.clock.Advance(time.Hour)
 	c.assertBalance(100, "a")
 }
 
@@ -130,9 +119,9 @@ func Test_SyncTakesConsumerNegative(t *testing.T) {
 	assert.False(t, got.Allowed)
 	assert.InDelta(t, 20.1, got.RetryAfter.Seconds(), 1e-6)
 
-	c.advance(20 * time.Second)
+	c.clock.Advance(20 * time.Second)
 	assert.False(t, c.nodes["b"].Take("k", 1).Allowed)
-	c.advance(time.Second)
+	c.clock.Advance(time.Second)
 	assert.True(t, c.nodes["b"].Take("k", 1).Allowed)
 }
 
@@ -183,9 +172,9 @@ func Test_JoiningNodeLearnsBalanceNotHistory(t *testing.T) {
 	c.sync("a", "b")
 	// Consume for a while without the bucket ever being full.
 	for i := 0; i < 100; i++ {
-		c.advance(11 * time.Second)
+		c.clock.Advance(11 * time.Second)
 		assert.True(t, c.nodes["a"].Take("k", 10).Allowed)
-		c.advance(time.Second)
+		c.clock.Advance(time.Second)
 		assert.True(t, c.nodes["b"].Take("k", 110).RetryAfter < 0)
 		c.sync("a", "b")
 	}
@@ -212,7 +201,7 @@ func Test_RestartedNodeIsToldEverything(t *testing.T) {
 
 	// Also without any new consumption, once the heartbeat is due.
 	c.start("b")
-	c.advance(30 * time.Second)
+	c.clock.Advance(30 * time.Second)
 	c.sync("a")
 	c.assertBalance(10, "a", "b")
 }
@@ -224,7 +213,7 @@ func Test_HealedPartitionDoesNotChargeRefilledConsumption(t *testing.T) {
 	c.nodes["a"].Take("k", 100)
 	c.nodes["b"].Take("k", 100)
 	for i := 0; i < 360; i++ {
-		c.advance(10 * time.Second)
+		c.clock.Advance(10 * time.Second)
 		assert.True(t, c.nodes["a"].Take("k", 100).Allowed)
 	}
 	c.down["a"], c.down["b"] = false, false
@@ -240,7 +229,7 @@ func Test_IdleStateIsForgotten(t *testing.T) {
 	}
 	c.sync("a")
 	assert.Equal(t, 2500, len(c.nodes["b"].buckets))
-	c.advance(time.Second)
+	c.clock.Advance(time.Second)
 	c.nodes["a"].Take("k", 10)
 	for _, l := range c.nodes {
 		l.sweep()
@@ -263,7 +252,7 @@ func Test_ClusterHoldsRateUnderOverload(t *testing.T) {
 	total := 0.0
 	late := 0.0
 	for tick := 0; tick < seconds*100; tick++ {
-		c.advance(10 * time.Millisecond)
+		c.clock.Advance(10 * time.Millisecond)
 		for _, name := range names {
 			n := float64(1 + rng.Intn(5))
 			if c.nodes[name].Take("k", n).Allowed {
