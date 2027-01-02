@@ -13,6 +13,8 @@ import (
 )
 
 func Test_ListsRunningPods(t *testing.T) {
+	// Given a group of pods in various stages of their life, listed over several
+	// pages by an API server that requires a valid token
 	token := filepath.Join(t.TempDir(), "token")
 	want := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,20 +42,30 @@ func Test_ListsRunningPods(t *testing.T) {
 		APIServer: server.URL, TokenFile: token, Client: server.Client(),
 	})
 	assert.Nil(t, err)
+	// When looking for peers, before and after Kubernetes rotates the token
+	// Then only pods that are running and not being deleted are found
 	for _, want = range []string{"first", "rotated"} {
 		assert.Nil(t, os.WriteFile(token, []byte(want+"\n"), 0o600))
 		found, err := d.Peers(context.Background())
 		assert.Nil(t, err)
 		assert.Equal(t, []string{"10.0.0.1:80", "[fd00::2]:80"}, found)
 	}
+	// When access is denied
+	// Then that is an error and not an empty group
 	want = "something else"
 	_, err = d.Peers(context.Background())
 	assert.NotNil(t, err)
 }
 
 func Test_OptionsAreValidated(t *testing.T) {
+	// Given a process that should find its peers in Kubernetes
+	// When the group of pods is not specified
+	// Then startup fails, rather than treat every pod in the namespace as a peer
 	_, err := New(Options{Port: 80, Namespace: "prod"})
 	assert.NotNil(t, err)
+	// Given a process outside of any cluster
+	// When it is not told where the API server is
+	// Then startup fails
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	_, err = New(Options{Selector: "app=api", Port: 80, Namespace: "prod"})
 	assert.NotNil(t, err)

@@ -45,6 +45,7 @@ func (t channelTransport) Push(ctx context.Context, address string, message Mess
 }
 
 func Test_ExhaustingTwoHostsBeforeSyncLeavesNegativeBurst(t *testing.T) {
+	// Given two hosts sharing a limit, joined only by simulated discovery and messaging
 	const burst = 100
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -81,7 +82,9 @@ func Test_ExhaustingTwoHostsBeforeSyncLeavesNegativeBurst(t *testing.T) {
 		discoveries = append(discoveries, discovery)
 	}
 
-	// Exhaust one host, then the other. Neither knows about the other yet.
+	// When a consumer exhausts one host
+	// Then the other, before they sync
+	// Then each is empty but not in debt, as neither knows about the other yet
 	for _, host := range hosts {
 		for i := 0; i < burst; i++ {
 			assert.True(t, host.Take("k", 1).Allowed)
@@ -90,11 +93,13 @@ func Test_ExhaustingTwoHostsBeforeSyncLeavesNegativeBurst(t *testing.T) {
 		assert.Equal(t, float64(burst), host.buckets["k"].deficit, "empty, but not in debt")
 	}
 
+	// When the hosts discover each other and sync
 	for i, host := range hosts {
 		discoveries[i] <- addresses
 		assert.Nil(t, host.Discover(ctx))
 	}
-	// The second round shows that syncing again does not charge again.
+	// Then both hold the consumer to a debt of exactly one burst, the amount by which
+	// the cluster exceeded its limit. Syncing again does not charge again.
 	for round := 0; round < 2; round++ {
 		for _, host := range hosts {
 			assert.Nil(t, host.Sync(ctx))

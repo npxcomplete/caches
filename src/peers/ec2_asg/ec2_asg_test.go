@@ -55,9 +55,13 @@ func fakeAWS(t *testing.T, tag string) (*ec2.Client, *imds.Client) {
 }
 
 func Test_FindsOwnGroup(t *testing.T) {
+	// Given an instance of an auto scaling group, and no configured group name
 	client, metadata := fakeAWS(t, groupTag)
 	d, err := New(Options{EC2: client, Metadata: metadata, Port: 80})
 	assert.Nil(t, err)
+	// When looking for peers, repeatedly
+	// Then the group is worked out from the instance itself, and all of its running
+	// instances are found, across pages of results and in IPv6 only subnets
 	for i := 0; i < 2; i++ {
 		found, err := d.Peers(context.Background())
 		assert.Nil(t, err)
@@ -66,18 +70,24 @@ func Test_FindsOwnGroup(t *testing.T) {
 }
 
 func Test_NamedGroup(t *testing.T) {
+	// Given a configured group name
 	client, _ := fakeAWS(t, "")
 	d, err := New(Options{EC2: client, Group: "web", Port: 80})
 	assert.Nil(t, err)
+	// When looking for peers
 	found, err := d.Peers(context.Background())
+	// Then that group is used, without need for the instance metadata service
 	assert.Nil(t, err)
 	assert.Equal(t, 2, len(found))
 }
 
 func Test_InstanceWithoutGroup(t *testing.T) {
+	// Given an instance that is not in an auto scaling group
 	client, metadata := fakeAWS(t, "Name")
 	d, err := New(Options{EC2: client, Metadata: metadata, Port: 80})
 	assert.Nil(t, err)
+	// When looking for peers
+	// Then it is an error, rather than silently limiting without peers
 	_, err = d.Peers(context.Background())
 	assert.NotNil(t, err)
 }
